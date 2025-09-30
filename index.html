@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>시간 기록표</title>
+  <title>시간 기록표 및 소리 요약 그래프 (Canvas + 덮어쓰기 원형 버퍼)</title>
   <style>
     @font-face {
       font-family: 'FreeFont';
@@ -32,15 +32,20 @@
     }
     table {
       width: 100%;
+      max-width: 100%;
       border-collapse: collapse;
       background-color: black;
       color: white;
       font-family: 'FreeFont', sans-serif;
+      table-layout: fixed;
     }
     th, td {
       border: 1px solid white;
       padding: 8px;
       text-align: center;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     th {
       background-color: #333;
@@ -78,8 +83,32 @@
       font-size: 16px;
       color: white;
     }
+    #timeTable th:nth-child(1), #timeTable td:nth-child(1) {
+      width: 50px;
+      min-width: 50px;
+      max-width: 50px;
+    }
+    #timeTable th:nth-child(2), #timeTable td:nth-child(2) {
+      width: 300px;
+      min-width: 300px;
+      max-width: 300px;
+    }
+    #timeTable th:nth-child(3), #timeTable td:nth-child(3) {
+      width: 210px;
+      min-width: 210px;
+      max-width: 210px;
+    }
     #timeTable th:nth-child(4), #timeTable td:nth-child(4) {
-      width: 60px;
+      width: 110px;
+      min-width: 110px;
+      max-width: 110px;
+    }
+    #realTimeDb {
+      display: inline-block;
+      width: 70px;
+      text-align: right;
+      font-weight: bold;
+      color: #ffcc00;
     }
     #soundLevelInfo {
       margin-top: 10px;
@@ -89,38 +118,41 @@
     #soundLevelInfo div {
       margin: 5px 0;
     }
-    #thresholdInput {
+    #thresholdInput, #minDbInput, #maxDbInput {
       width: 80px;
     }
-    #realTimeDb {
-      font-weight: bold;
-      color: #ffcc00;
-    }
-    /* 막대 그래프 스타일 수정 */
-    #graphContainer {
+    #graphContainer, #summaryGraphContainer {
       margin-top: 20px;
       display: flex;
       flex-direction: column;
       align-items: center;
+      width: 600px;
     }
-    #dBDisplay {
-      font-size: 18px;
+    canvas {
+      border: 1px solid white;
+      background-color: #000000;
+    }
+    .color-picker-container {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
       margin-bottom: 10px;
     }
-    #graph {
+    .color-picker-group {
       display: flex;
-      align-items: flex-end;
-      width: 600px; /* 300개의 막대 × 2px = 600px */
-      height: 200px;
-      overflow: hidden;
-      background-color: #000;
-      border: 1px solid white;
-      gap: 0;
+      align-items: center;
+      gap: 5px;
     }
-    .bar {
-      width: 2px; /* 너비 유지 */
-      height: 0;
-      background-color: rgba(0, 255, 0, 0.7);
+    .color-picker-group label {
+      white-space: nowrap;
+    }
+    input[type="color"] {
+      width: 50px;
+      height: 25px;
+      padding: 0;
+      border: 1px solid white;
+      background: none;
     }
   </style>
 </head>
@@ -136,13 +168,19 @@
   <button id="toggleRecordButton" onclick="toggleRecording()">기록 시작</button>
   <div style="margin-top: 10px;">
     <label for="thresholdInput">초과값 (dB): </label>
-    <input type="number" id="thresholdInput" min="0" max="100" value="22">
+    <input type="number" id="thresholdInput" min="0" max="100" value="100">
     <button onclick="setThreshold()">설정</button>
+    <label for="minDbInput" style="margin-left: 20px;">최저점 (dB): </label>
+    <input type="number" id="minDbInput" min="-100" max="0" value="-85">
+    <button onclick="setMinDb()">설정</button>
+    <label for="maxDbInput" style="margin-left: 20px;">최고점 (dB): </label>
+    <input type="number" id="maxDbInput" min="-20" max="20" value="20">
+    <button onclick="setMaxDb()">설정</button>
   </div>
   <div id="soundLevelInfo">
     <div>
       최근 30초 최소 dB: <span id="minDbDisplay">초기화 중...</span> + 
-      초과값: <span id="thresholdValueDisplay">22</span>dB = 
+      초과값: <span id="thresholdValueDisplay">100</span>dB = 
       임계값 <span id="calculatedThresholdDisplay">0</span>dB
     </div>
     <div>
@@ -153,10 +191,27 @@
       최근 5분 최대 dB: <span id="maxDb5MinDisplay">초기화 중...</span>
       <span id="elapsedTime5MinDisplay" style="margin-left:10px">0초</span>
     </div>
+    <div id="dBDisplay">Left dB: 0 | Right dB: 0</div>
+  </div>
+  <div class="color-picker-container">
+    <div class="color-picker-group">
+      <label>좌측:</label>
+      <input type="color" id="leftColorPicker" value="#ff0000" oninput="updateColor('left')">
+    </div>
+    <div class="color-picker-group">
+      <label>우측:</label>
+      <input type="color" id="rightColorPicker" value="#87CEEB" oninput="updateColor('right')">
+    </div>
+    <div class="color-picker-group">
+      <label>겹침:</label>
+      <input type="color" id="overlapColorPicker" value="#9400d3" oninput="updateColor('overlap')">
+    </div>
   </div>
   <div id="graphContainer">
-    <div id="dBDisplay">dB: 0</div>
-    <div id="graph"></div>
+    <canvas id="graph" width="600" height="200"></canvas>
+  </div>
+  <div id="summaryGraphContainer">
+    <canvas id="summaryGraph" width="600" height="200"></canvas>
   </div>
   <table id="timeTable">
     <thead>
@@ -181,22 +236,51 @@
   <script>
     let rowCount = 0;
     let isRecording = false;
-    let audioContext, analyser;
-    let threshold = 22;
+    let audioContext, leftAnalyser, rightAnalyser, splitter;
+    let threshold = 100;
+    let minDb = -85;
+    let maxDb = 20;
     let activeEvents = [];
     let tracker;
+    let dbBufferLeft = [];
+    let dbBufferRight = [];
+    const numBars = 300;
+    let graphData = new Array(numBars).fill({ leftDb: -Infinity, rightDb: -Infinity });
+    let graphIndex = 0;
+    const maxSummaryBars = 300;
+    let summaryMaxValues = new Array(maxSummaryBars).fill(-Infinity);
+    let summaryIndex = 0;
+    const summaryInterval = 30000;
+    let lastIntervalTime = performance.now();
+    let currentIntervalMax = -Infinity;
 
-    // 막대 그래프 초기화 (30초로 수정)
-    const graphElement = document.getElementById('graph');
+    // 색상 관련 변수
+    let leftColor = '#ff0000';
+    let rightColor = '#87CEEB';
+    let overlapColor = '#9400d3';
+
+    const graphCanvas = document.getElementById('graph');
+    const graphCtx = graphCanvas.getContext('2d');
+    const summaryCanvas = document.getElementById('summaryGraph');
+    const summaryCtx = summaryCanvas.getContext('2d');
     const dBDisplay = document.getElementById('dBDisplay');
-    const numBars = 300; // 30초 기록 (0.1초 × 300)
-    let currentIndex = 0;
-    const bars = Array.from({ length: numBars }, () => {
-      const bar = document.createElement('div');
-      bar.classList.add('bar');
-      graphElement.appendChild(bar);
-      return bar;
-    });
+    const graphBarWidth = 600 / numBars;
+    const summaryBarWidth = 600 / maxSummaryBars;
+
+    function updateColor(type) {
+      switch(type) {
+        case 'left':
+          leftColor = document.getElementById('leftColorPicker').value;
+          break;
+        case 'right':
+          rightColor = document.getElementById('rightColorPicker').value;
+          break;
+        case 'overlap':
+          overlapColor = document.getElementById('overlapColorPicker').value;
+          break;
+      }
+      drawGraph();
+    }
 
     class MinMaxDBTracker {
       constructor() {
@@ -205,32 +289,26 @@
         this.maxValues5Min = [];
         this.currentSecondMin = Infinity;
         this.currentSecondMax = -Infinity;
-        this.startTime = Date.now();
-        this.lastSecondTime = Date.now();
+        this.startTime = performance.now();
+        this.lastSecondTime = performance.now();
         this.initialDelay = 3000;
       }
 
       addValue(db) {
-        const now = Date.now();
+        const now = performance.now();
         if (now - this.startTime < this.initialDelay) return;
-
         if (db < this.currentSecondMin) this.currentSecondMin = db;
         if (db > this.currentSecondMax) this.currentSecondMax = db;
-
         if (now - this.lastSecondTime >= 1000) {
           const newEntry = { value: this.currentSecondMax, time: now };
-          
           this.minValues.push({ value: this.currentSecondMin, time: now });
           this.maxValues.push(newEntry);
           this.maxValues5Min.push(newEntry);
-
           const filterTime30s = now - 30000;
           const filterTime5Min = now - 300000;
-          
           this.minValues = this.minValues.filter(entry => entry.time >= filterTime30s);
           this.maxValues = this.maxValues.filter(entry => entry.time >= filterTime30s);
           this.maxValues5Min = this.maxValues5Min.filter(entry => entry.time >= filterTime5Min);
-
           this.currentSecondMin = Infinity;
           this.currentSecondMax = -Infinity;
           this.lastSecondTime = now;
@@ -238,36 +316,53 @@
       }
 
       getGlobalMin() {
-        if (this.minValues.length === 0) return { value: 0, time: Date.now() };
-        return this.minValues.reduce((acc, cur) => 
-          cur.value < acc.value ? cur : acc, 
-          { value: Infinity, time: Date.now() }
-        );
+        if (this.minValues.length === 0) return { value: minDb, time: performance.now() };
+        return this.minValues.reduce((acc, cur) => cur.value < acc.value ? cur : acc);
       }
 
       getGlobalMax() {
-        if (this.maxValues.length === 0) return { value: 0, time: Date.now() };
-        return this.maxValues.reduce((acc, cur) => 
-          cur.value > acc.value ? cur : acc, 
-          { value: -Infinity, time: Date.now() }
-        );
+        if (this.maxValues.length === 0) return { value: maxDb, time: performance.now() };
+        return this.maxValues.reduce((acc, cur) => cur.value > acc.value ? cur : acc);
       }
 
       getGlobalMax5Min() {
-        if (this.maxValues5Min.length === 0) return { value: 0, time: Date.now() };
-        return this.maxValues5Min.reduce((acc, cur) => 
-          cur.value > acc.value ? cur : acc, 
-          { value: -Infinity, time: Date.now() }
-        );
+        if (this.maxValues5Min.length === 0) return { value: maxDb, time: performance.now() };
+        return this.maxValues5Min.reduce((acc, cur) => cur.value > acc.value ? cur : acc);
+      }
+    }
+
+    function setMinDb() {
+      const minDbInput = document.getElementById('minDbInput').value;
+      const newMinDb = parseFloat(minDbInput);
+      if (!isNaN(newMinDb)) {
+        minDb = newMinDb;
+        updateThresholdDisplay();
+        drawGraph();
+        drawSummaryGraph();
+        alert(`최저점이 ${minDb} dB로 설정되었습니다.`);
+      } else {
+        alert('올바른 숫자를 입력해주세요.');
+      }
+    }
+
+    function setMaxDb() {
+      const maxDbInput = document.getElementById('maxDbInput').value;
+      const newMaxDb = parseFloat(maxDbInput);
+      if (!isNaN(newMaxDb)) {
+        maxDb = newMaxDb;
+        updateThresholdDisplay();
+        drawGraph();
+        drawSummaryGraph();
+        alert(`최고점이 ${maxDb} dB로 설정되었습니다.`);
+      } else {
+        alert('올바른 숫자를 입력해주세요.');
       }
     }
 
     function updateThresholdDisplay() {
-      const globalMin = tracker.getGlobalMin();
-      const minDb = globalMin.value;
-      const calculatedThreshold = minDb !== Infinity ? minDb + threshold : threshold;
-      document.getElementById('calculatedThresholdDisplay').textContent = 
-        calculatedThreshold.toFixed(2);
+      const globalMin = tracker.getGlobalMin().value;
+      const calculatedThreshold = globalMin !== Infinity ? globalMin + threshold : minDb + threshold;
+      document.getElementById('calculatedThresholdDisplay').textContent = calculatedThreshold.toFixed(2);
     }
 
     function formatDateTime(date) {
@@ -309,107 +404,177 @@
 
     function initAudio() {
       audioContext = new AudioContext();
-      analyser = audioContext.createAnalyser();
-      analyser.fftSize = 2048;
-      const bufferLength = analyser.frequencyBinCount;
-      const dataArray = new Float32Array(bufferLength);
-
-      navigator.mediaDevices.getUserMedia({ audio: true })
-        .then(stream => {
-          const source = audioContext.createMediaStreamSource(stream);
-          source.connect(analyser);
-          detectSound();
-        })
-        .catch(err => {
-          console.error('오디오 장치 접근 실패:', err);
-          alert('오디오 장치에 접근할 수 없습니다.');
-        });
-
+      leftAnalyser = audioContext.createAnalyser();
+      rightAnalyser = audioContext.createAnalyser();
+      splitter = audioContext.createChannelSplitter(2);
+      leftAnalyser.fftSize = 2048;
+      rightAnalyser.fftSize = 2048;
+      navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 2,
+          autoGainControl: false,
+          echoCancellation: false,
+          noiseSuppression: false
+        }
+      })
+      .then(stream => {
+        const source = audioContext.createMediaStreamSource(stream);
+        source.connect(splitter);
+        splitter.connect(leftAnalyser, 0);
+        splitter.connect(rightAnalyser, 1);
+        detectSound();
+        startGraphUpdate();
+        startSummaryUpdate();
+      })
+      .catch(err => {
+        console.error('오디오 장치 접근 실패:', err);
+        alert('오디오 장치에 접근할 수 없습니다.');
+      });
       tracker = new MinMaxDBTracker();
     }
 
     function calculateHeight(dB) {
-      const normalized = Math.min(Math.max((dB + 100) / 100, 0), 1);
-      return normalized * 200;
+      const normalized = Math.min(Math.max((dB - minDb) / (maxDb - minDb), 0), 1);
+      return normalized * 400;
     }
 
-    function updateGraph(maxDb) {
-      const height = calculateHeight(maxDb);
-      bars[currentIndex].style.height = `${height}px`;
-      bars[currentIndex].style.backgroundColor = 'rgba(0, 255, 0, 0.7)';
-      const prevIndex = (currentIndex + numBars - 1) % numBars;
-      bars[prevIndex].style.backgroundColor = 'rgba(0, 0, 255, 0.7)';
-      dBDisplay.textContent = `dB: ${maxDb.toFixed(2)}`;
-      currentIndex = (currentIndex + 1) % numBars;
+    function drawGraph() {
+      graphCtx.clearRect(0, 0, graphCanvas.width, graphCanvas.height);
+      graphCtx.fillStyle = '#000000';
+      graphCtx.fillRect(0, 0, graphCanvas.width, graphCanvas.height);
+
+      graphCtx.fillStyle = '#008000';
+      graphCtx.fillRect(0, graphCanvas.height - 40, graphCanvas.width, 40);
+
+      for (let i = 0; i < numBars; i++) {
+        const { leftDb, rightDb } = graphData[i];
+        const x = i * graphBarWidth;
+        const leftHeight = calculateHeight(leftDb);
+        const rightHeight = calculateHeight(rightDb);
+        const overlapHeight = Math.min(leftHeight, rightHeight);
+
+        if (overlapHeight > 0) {
+          graphCtx.fillStyle = i === (graphIndex - 1 + numBars) % numBars ? '#ffff00' : overlapColor;
+          graphCtx.fillRect(x, graphCanvas.height - overlapHeight, graphBarWidth, overlapHeight);
+        }
+
+        if (leftHeight > overlapHeight) {
+          graphCtx.fillStyle = i === (graphIndex - 1 + numBars) % numBars ? '#ffff00' : leftColor;
+          graphCtx.fillRect(x, graphCanvas.height - leftHeight, graphBarWidth, leftHeight - overlapHeight);
+        }
+
+        if (rightHeight > overlapHeight) {
+          graphCtx.fillStyle = i === (graphIndex - 1 + numBars) % numBars ? '#ffff00' : rightColor;
+          graphCtx.fillRect(x, graphCanvas.height - rightHeight, graphBarWidth, rightHeight - overlapHeight);
+        }
+      }
     }
 
-    let lastGraphUpdate = 0;
+    function startGraphUpdate() {
+      setInterval(() => {
+        if (dbBufferLeft.length > 0 && dbBufferRight.length > 0) {
+          const maxLeftDb = Math.max(...dbBufferLeft);
+          const maxRightDb = Math.max(...dbBufferRight);
+          graphData[graphIndex] = { leftDb: maxLeftDb, rightDb: maxRightDb };
+          graphIndex = (graphIndex + 1) % numBars;
+          dBDisplay.textContent = `Left dB: ${maxLeftDb.toFixed(2)} | Right dB: ${maxRightDb.toFixed(2)}`;
+          drawGraph();
+          dbBufferLeft = [];
+          dbBufferRight = [];
+        }
+      }, 100);
+    }
+
+    function drawSummaryGraph() {
+      summaryCtx.clearRect(0, 0, summaryCanvas.width, summaryCanvas.height);
+      summaryCtx.fillStyle = '#000000';
+      summaryCtx.fillRect(0, 0, summaryCanvas.width, summaryCanvas.height);
+
+      summaryCtx.fillStyle = '#008000';
+      summaryCtx.fillRect(0, summaryCanvas.height - 40, summaryCanvas.width, 40);
+
+      for (let i = 0; i < maxSummaryBars; i++) {
+        const maxDb = summaryMaxValues[i];
+        const height = calculateHeight(maxDb);
+        const x = i * summaryBarWidth;
+
+        if (maxDb !== -Infinity) {
+          summaryCtx.fillStyle = i === (summaryIndex - 1 + maxSummaryBars) % maxSummaryBars ? '#ffff00' : '#ff0000';
+          summaryCtx.fillRect(x, summaryCanvas.height - height, summaryBarWidth, height);
+        }
+      }
+    }
+
+    function startSummaryUpdate() {
+      drawSummaryGraph();
+      setInterval(() => {
+        const now = performance.now();
+        summaryMaxValues[summaryIndex] = currentIntervalMax;
+        summaryIndex = (summaryIndex + 1) % maxSummaryBars;
+        currentIntervalMax = -Infinity;
+        lastIntervalTime = now;
+        drawSummaryGraph();
+      }, summaryInterval);
+    }
+
     function detectSound() {
-      const dataArray = new Float32Array(analyser.frequencyBinCount);
-      analyser.getFloatFrequencyData(dataArray);
-
-      const sampleRate = audioContext.sampleRate;
-      const maxFrequencyIndex = Math.floor((130 * dataArray.length) / (sampleRate / 2));
-
-      let maxDb = -Infinity;
-      for (let i = 0; i < maxFrequencyIndex; i++) {
-        if (dataArray[i] > maxDb) maxDb = dataArray[i];
-      }
-
-      document.getElementById('realTimeDb').textContent = maxDb.toFixed(2);
-      tracker.addValue(maxDb);
-
-      const globalMin = tracker.getGlobalMin();
-      const globalMax = tracker.getGlobalMax();
-      const globalMax5Min = tracker.getGlobalMax5Min();
-
-      document.getElementById('minDbDisplay').textContent = 
-        globalMin.value !== Infinity ? globalMin.value.toFixed(2) : '초기화 중...';
-      document.getElementById('maxDbDisplay').textContent = 
-        globalMax.value !== -Infinity ? globalMax.value.toFixed(2) : '초기화 중...';
-      document.getElementById('maxDb5MinDisplay').textContent = 
-        globalMax5Min.value !== -Infinity ? globalMax5Min.value.toFixed(2) : '초기화 중...';
-
-      updateThresholdDisplay();
-
-      const elapsedSeconds = Math.floor((Date.now() - globalMax.time) / 1000);
-      const elapsed5MinSeconds = Math.floor((Date.now() - globalMax5Min.time) / 1000);
-      document.getElementById('elapsedTimeDisplay').textContent = `${elapsedSeconds}초`;
-      document.getElementById('elapsedTime5MinDisplay').textContent = `${elapsed5MinSeconds}초`;
-
-      const minDb = globalMin.value;
-      const dynamicThreshold = minDb !== Infinity ? minDb + threshold : threshold;
-
-      if (maxDb > dynamicThreshold && isRecording) {
-        const now = Date.now();
-        if (!activeEvents.length || now - activeEvents[activeEvents.length - 1].startTime > 500) {
-          const timeRow = addTimeRow();
-          activeEvents.push({
-            startTime: now,
-            buffer: [maxDb],
-            row: timeRow
-          });
+      const leftDataArray = new Float32Array(leftAnalyser.frequencyBinCount);
+      const rightDataArray = new Float32Array(rightAnalyser.frequencyBinCount);
+      
+      function analyze() {
+        leftAnalyser.getFloatFrequencyData(leftDataArray);
+        rightAnalyser.getFloatFrequencyData(rightDataArray);
+        let leftMaxDb = -Infinity;
+        let rightMaxDb = -Infinity;
+        for (let i = 0; i < leftAnalyser.frequencyBinCount; i++) {
+          if (leftDataArray[i] > leftMaxDb) leftMaxDb = leftDataArray[i];
+          if (rightDataArray[i] > rightMaxDb) rightMaxDb = rightDataArray[i];
         }
-      }
+        const maxDb = Math.max(leftMaxDb, rightMaxDb);
+        document.getElementById('realTimeDb').textContent = maxDb.toFixed(2);
+        tracker.addValue(maxDb);
+        dbBufferLeft.push(leftMaxDb);
+        dbBufferRight.push(rightMaxDb);
 
-      const now = Date.now();
-      for (let i = activeEvents.length - 1; i >= 0; i--) {
-        const event = activeEvents[i];
-        if (now - event.startTime < 500) {
-          event.buffer.push(maxDb);
-        } else {
-          const finalMax = Math.max(...event.buffer);
-          event.row.cells[3].textContent = finalMax.toFixed(2);
-          activeEvents.splice(i, 1);
+        const now = performance.now();
+        if (isRecording && maxDb > currentIntervalMax) currentIntervalMax = maxDb;
+
+        const globalMin = tracker.getGlobalMin();
+        const globalMax = tracker.getGlobalMax();
+        const globalMax5Min = tracker.getGlobalMax5Min();
+        document.getElementById('minDbDisplay').textContent = globalMin.value !== Infinity ? globalMin.value.toFixed(2) : '초기화 중...';
+        document.getElementById('maxDbDisplay').textContent = globalMax.value !== -Infinity ? globalMax.value.toFixed(2) : '초기화 중...';
+        document.getElementById('maxDb5MinDisplay').textContent = globalMax5Min.value !== -Infinity ? globalMax5Min.value.toFixed(2) : '초기화 중...';
+        updateThresholdDisplay();
+        const elapsedSeconds = Math.floor((now - globalMax.time) / 1000);
+        const elapsed5MinSeconds = Math.floor((now - globalMax5Min.time) / 1000);
+        document.getElementById('elapsedTimeDisplay').textContent = `${elapsedSeconds}초`;
+        document.getElementById('elapsedTime5MinDisplay').textContent = `${elapsed5MinSeconds}초`;
+
+        const dynamicThreshold = globalMin.value !== Infinity ? globalMin.value + threshold : minDb + threshold;
+        if (maxDb > dynamicThreshold && isRecording) {
+          if (!activeEvents.length || now - activeEvents[activeEvents.length - 1].startTime > 500) {
+            const timeRow = addTimeRow();
+            activeEvents.push({
+              startTime: now,
+              buffer: [maxDb],
+              row: timeRow
+            });
+          }
         }
+        for (let i = activeEvents.length - 1; i >= 0; i--) {
+          const event = activeEvents[i];
+          if (now - event.startTime < 500) {
+            event.buffer.push(maxDb);
+          } else {
+            const finalMax = Math.max(...event.buffer);
+            event.row.cells[3].textContent = finalMax.toFixed(2);
+            activeEvents.splice(i, 1);
+          }
+        }
+        requestAnimationFrame(analyze);
       }
-
-      if (now - lastGraphUpdate >= 100) {
-        updateGraph(maxDb);
-        lastGraphUpdate = now;
-      }
-
-      requestAnimationFrame(detectSound);
+      requestAnimationFrame(analyze);
     }
 
     function addTimeRow() {
@@ -488,6 +653,11 @@
       document.getElementById('timeInput').value = timeString;
       document.getElementById('timeDisplay').textContent = timeString;
       document.getElementById('toggleRecordButton').style.backgroundColor = '#8B4513';
+      document.getElementById('minDbInput').value = minDb;
+      document.getElementById('maxDbInput').value = maxDb;
+      document.getElementById('leftColorPicker').value = leftColor;
+      document.getElementById('rightColorPicker').value = rightColor;
+      document.getElementById('overlapColorPicker').value = overlapColor;
       initAudio();
     };
 
