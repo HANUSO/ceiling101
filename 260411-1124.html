@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>시간 기록표 및 소리 요약 그래프 (Canvas + 덮어쓰기 원형 버퍼)</title>
+  <style>
+    @font-face {
+      font-family: 'FreeFont';
+      src: url('file:///C:/Users/shcsb/Desktop/myproject/RepetitionScrolling.ttf') format('truetype');
+    }
+    body {
+      background-color: black;
+      color: white;
+      margin: 0;
+      padding: 0;
+      font-family: 'FreeFont', sans-serif;
+      transition: background-color 0.5s ease;
+    }
+    button {
+      color: white;
+      background-color: #333;
+      border: 1px solid white;
+      padding: 5px 10px;
+      cursor: pointer;
+      font-family: 'FreeFont', sans-serif;
+    }
+    #exportButton {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+    }
+    table {
+      width: 100%;
+      max-width: 100%;
+      border-collapse: collapse;
+      background-color: black;
+      color: white;
+      font-family: 'FreeFont', sans-serif;
+      table-layout: fixed;
+    }
+    th, td {
+      border: 1px solid white;
+      padding: 8px;
+      text-align: center;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    th {
+      background-color: #333;
+    }
+    tr:hover {
+      background-color: #444;
+    }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+      font-family: 'FreeFont', sans-serif;
+    }
+    #popup {
+      display: none;
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background-color: white;
+      padding: 20px;
+      border: 1px solid #ccc;
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.1);
+      z-index: 1000;
+      font-family: 'FreeFont', sans-serif;
+    }
+    #popup input {
+      width: 200px;
+      margin: 5px;
+    }
+    #popup button {
+      margin-top: 10px;
+    }
+    #timeDisplay, #timeDifferenceDisplay {
+      margin-left: 10px;
+      font-size: 16px;
+      color: white;
+    }
+    #timeTable th:nth-child(1), #timeTable td:nth-child(1) {
+      width: 50px;
+      min-width: 50px;
+      max-width: 50px;
+    }
+    #timeTable th:nth-child(2), #timeTable td:nth-child(2) {
+      width: 300px;
+      min-width: 300px;
+      max-width: 300px;
+    }
+    #timeTable th:nth-child(3), #timeTable td:nth-child(3) {
+      width: 210px;
+      min-width: 210px;
+      max-width: 210px;
+    }
+    #timeTable th:nth-child(4), #timeTable td:nth-child(4) {
+      width: 110px;
+      min-width: 110px;
+      max-width: 110px;
+    }
+    #realTimeDb {
+      display: inline-block;
+      width: 70px;
+      text-align: right;
+      font-weight: bold;
+      color: #ffcc00;
+    }
+    #soundLevelInfo {
+      margin-top: 10px;
+      color: white;
+      line-height: 1.5;
+    }
+    #soundLevelInfo div {
+      margin: 5px 0;
+    }
+    #thresholdInput, #minDbInput, #maxDbInput {
+      width: 80px;
+    }
+    #graphContainer, #summaryGraphContainer {
+      margin-top: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 600px;
+    }
+    canvas {
+      border: 1px solid white;
+      background-color: #000000;
+    }
+    .color-picker-container {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+      margin-bottom: 10px;
+    }
+    .color-picker-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .color-picker-group label {
+      white-space: nowrap;
+    }
+    input[type="color"] {
+      width: 50px;
+      height: 25px;
+      padding: 0;
+      border: 1px solid white;
+      background: none;
+    }
+
+    #heartRateDisplayGroup {
+      display: flex;
+      align-items: center;
+      gap: 25px;
+      font-size: 24px;
+      font-weight: bold;
+      color: white;
+      margin-bottom: 10px;
+      white-space: pre;
+    }
+    .bpm-display-item {
+      color: #ff3366;
+    }
+    .db-display-item {
+      color: #ffcc00;
+    }
+    .fixed-width-val {
+      display: inline-block;
+      text-align: right;
+      font-family: 'Courier New', Courier, monospace;
+    }
+    .bpm-val { width: 5.5ch; }
+    .db-val { width: 6.5ch; }
+  </style>
+</head>
+<body>
+  <button id="exportButton" onclick="exportToHTML()">기록 내보내기</button>
+  <h2>시간 기록표</h2>
+  <p>ppt리모콘 사용, [마이크]'사용 안함' 하면 [라인입력]인식</p>
+
+  <div style="display: flex; align-items: center;">
+    <button onclick="openPopup()">시간 입력</button>
+    <span id="timeDisplay"></span>
+    <span id="timeDifferenceDisplay"></span>
+  </div>
+  <button id="toggleRecordButton" onclick="toggleRecording()">기록 시작</button>
+  <div style="margin-top: 10px;">
+    <label for="thresholdInput">초과값 (dB): </label>
+    <input type="number" id="thresholdInput" min="0" max="100" value="100">
+    <button onclick="setThreshold()">설정</button>
+    <label for="minDbInput" style="margin-left: 20px;">최저점 (dB): </label>
+    <input type="number" id="minDbInput" min="-100" max="0" value="-85">
+    <button onclick="setMinDb()">설정</button>
+    <label for="maxDbInput" style="margin-left: 20px;">최고점 (dB): </label>
+    <input type="number" id="maxDbInput" min="-20" max="20" value="20">
+    <button onclick="setMaxDb()">설정</button>
+  </div>
+  <div id="soundLevelInfo">
+    <div>
+      최근 30초 최소 dB: <span id="minDbDisplay">초기화 중...</span> + 
+      초과값: <span id="thresholdValueDisplay">100</span>dB = 
+      임계값 <span id="calculatedThresholdDisplay">0</span>dB
+    </div>
+    <div>
+      최근 30초 최대 dB: <span id="maxDbDisplay">초기화 중...</span>
+      <span id="elapsedTimeDisplay" style="margin-left:10px">0초</span>
+    </div>
+    <div>
+      최근 5분 최대 dB: <span id="maxDb5MinDisplay">초기화 중...</span>
+      <span id="elapsedTime5MinDisplay" style="margin-left:10px">0초</span>
+    </div>
+    
+    <div id="heartRateDisplayGroup">
+      <div class="db-display-item">L dB:<span id="valDbL" class="fixed-width-val db-val">0.00</span> | R dB:<span id="valDbR" class="fixed-width-val db-val">0.00</span></div>
+      <div class="bpm-display-item">L BPM:<span id="bpmValueL" class="fixed-width-val bpm-val">0.0</span></div>
+      <div class="bpm-display-item">R BPM:<span id="bpmValueR" class="fixed-width-val bpm-val">0.0</span></div>
+    </div>
+  </div>
+
+  <div class="color-picker-container">
+    <div class="color-picker-group">
+      <label>좌측:</label>
+      <input type="color" id="leftColorPicker" value="#ff0000" oninput="updateColor('left')">
+    </div>
+    <div class="color-picker-group">
+      <label>우측:</label>
+      <input type="color" id="rightColorPicker" value="#87CEEB" oninput="updateColor('right')">
+    </div>
+    <div class="color-picker-group">
+      <label>겹침:</label>
+      <input type="color" id="overlapColorPicker" value="#9400d3" oninput="updateColor('overlap')">
+    </div>
+  </div>
+  <div id="graphContainer">
+    <canvas id="graph" width="600" height="200"></canvas>
+  </div>
+  <div id="summaryGraphContainer">
+    <canvas id="summaryGraph" width="600" height="200"></canvas>
+  </div>
+  <table id="timeTable">
+    <thead>
+      <tr>
+        <th>순번</th>
+        <th id="currentTimeHeader">시간</th>
+        <th>시간 차이</th>
+        <th id="soundLevelHeader"><span id="realTimeDb">0.00</span> dB</th>
+        <th>메모</th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <div id="popup">
+    <h3>시간 입력</h3>
+    <input id="timeInput" placeholder="YYYY-MM-DD HH:MM:SS.SSS">
+    <br>
+    <button onclick="applyTime()">적용</button>
+    <button onclick="closePopup()">닫기</button>
+  </div>
+
+  <script>
+    let rowCount = 0;
+    let isRecording = false;
+    let isAudioInitialized = false;
+    let audioContext, leftAnalyser, rightAnalyser, splitter, scriptNode;
+    let threshold = 100;
+    let minDb = -85;
+    let maxDb = 20;
+    let activeEvents = [];
+    let tracker;
+    let dbBufferLeft = [];
+    let dbBufferRight = [];
+    const numBars = 300;
+    
+    let graphData = new Array(numBars).fill(null).map(() => ({ leftDb: -Infinity, rightDb: -Infinity, isPeak: false }));
+    let graphIndex = 0;
+    const maxSummaryBars = 300;
+    let summaryMaxValues = new Array(maxSummaryBars).fill(-Infinity);
+    let summaryIndex = 0;
+    const summaryInterval = 30000;
+    let currentIntervalMax = -Infinity;
+
+    function createHRState(displayId) {
+      return {
+        dbHistory2s: [],
+        dbHistory01s: [],
+        peakHistory: [],
+        isTracking: false,
+        tempMaxDb: -Infinity,
+        tempMaxTime: 0,
+        displayId: displayId,
+        pendingPeak: false 
+      };
+    }
+
+    let leftHR = createHRState('bpmValueL');
+    let rightHR = createHRState('bpmValueR');
+
+    let leftColor = '#ff0000';
+    let rightColor = '#87CEEB';
+    let overlapColor = '#9400d3';
+
+    const graphCanvas = document.getElementById('graph');
+    const graphCtx = graphCanvas.getContext('2d');
+    const summaryCanvas = document.getElementById('summaryGraph');
+    const summaryCtx = summaryCanvas.getContext('2d');
+    
+    const valDbL = document.getElementById('valDbL');
+    const valDbR = document.getElementById('valDbR');
+
+    const graphBarWidth = 600 / numBars;
+    const summaryBarWidth = 600 / maxSummaryBars;
+
+    function updateColor(type) {
+      switch(type) {
+        case 'left': leftColor = document.getElementById('leftColorPicker').value; break;
+        case 'right': rightColor = document.getElementById('rightColorPicker').value; break;
+        case 'overlap': overlapColor = document.getElementById('overlapColorPicker').value; break;
+      }
+      drawGraph();
+    }
+
+    class MinMaxDBTracker {
+      constructor() {
+        this.minValues = [];
+        this.maxValues = [];
+        this.maxValues5Min = [];
+        this.currentSecondMin = Infinity;
+        this.currentSecondMax = -Infinity;
+        this.startTime = performance.now();
+        this.lastSecondTime = performance.now();
+        this.initialDelay = 3000;
+      }
+      addValue(db) {
+        const now = performance.now();
+        if (now - this.startTime < this.initialDelay) return;
+        if (db < this.currentSecondMin) this.currentSecondMin = db;
+        if (db > this.currentSecondMax) this.currentSecondMax = db;
+        if (now - this.lastSecondTime >= 1000) {
+          const newEntry = { value: this.currentSecondMax, time: now };
+          this.minValues.push({ value: this.currentSecondMin, time: now });
+          this.maxValues.push(newEntry);
+          this.maxValues5Min.push(newEntry);
+          const filterTime30s = now - 30000;
+          const filterTime5Min = now - 300000;
+          this.minValues = this.minValues.filter(entry => entry.time >= filterTime30s);
+          this.maxValues = this.maxValues.filter(entry => entry.time >= filterTime30s);
+          this.maxValues5Min = this.maxValues5Min.filter(entry => entry.time >= filterTime5Min);
+          this.currentSecondMin = Infinity;
+          this.currentSecondMax = -Infinity;
+          this.lastSecondTime = now;
+        }
+      }
+      getGlobalMin() {
+        if (this.minValues.length === 0) return { value: minDb, time: performance.now() };
+        return this.minValues.reduce((acc, cur) => cur.value < acc.value ? cur : acc);
+      }
+      getGlobalMax() {
+        if (this.maxValues.length === 0) return { value: maxDb, time: performance.now() };
+        return this.maxValues.reduce((acc, cur) => cur.value > acc.value ? cur : acc);
+      }
+      getGlobalMax5Min() {
+        if (this.maxValues5Min.length === 0) return { value: maxDb, time: performance.now() };
+        return this.maxValues5Min.reduce((acc, cur) => cur.value > acc.value ? cur : acc);
+      }
+    }
+
+    function setMinDb() {
+      const val = parseFloat(document.getElementById('minDbInput').value);
+      if (!isNaN(val)) { minDb = val; updateThresholdDisplay(); drawGraph(); drawSummaryGraph(); }
+    }
+
+    function setMaxDb() {
+      const val = parseFloat(document.getElementById('maxDbInput').value);
+      if (!isNaN(val)) { maxDb = val; updateThresholdDisplay(); drawGraph(); drawSummaryGraph(); }
+    }
+
+    function updateThresholdDisplay() {
+      if (!tracker) return;
+      const globalMin = tracker.getGlobalMin().value;
+      const calculatedThreshold = globalMin !== Infinity ? globalMin + threshold : minDb + threshold;
+      document.getElementById('calculatedThresholdDisplay').textContent = calculatedThreshold.toFixed(2);
+    }
+
+    function formatDateTime(date) {
+      const pad = (num) => String(num).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, '0')}`;
+    }
+
+    function calculateTimeDifference(currentTime, userInputTime) {
+      const currentDate = new Date(currentTime);
+      const userInputDate = new Date(userInputTime);
+      if (isNaN(userInputDate.getTime())) return `유효하지 않은 시간 (${userInputTime})`;
+      const diff = currentDate - userInputDate;
+      const absDiff = Math.abs(diff);
+      const days = Math.floor(absDiff / 86400000);
+      const hours = Math.floor((absDiff % 86400000) / 3600000);
+      const minutes = Math.floor((absDiff % 3600000) / 60000);
+      const seconds = Math.floor((absDiff % 60000) / 1000);
+      const ms = String(absDiff % 1000).padStart(3, '0');
+      return `${diff >= 0 ? '+' : '-'}${days}D ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${ms}`;
+    }
+
+    function initAudio() {
+      tracker = new MinMaxDBTracker();
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      leftAnalyser = audioContext.createAnalyser();
+      rightAnalyser = audioContext.createAnalyser();
+      splitter = audioContext.createChannelSplitter(2);
+      scriptNode = audioContext.createScriptProcessor(2048, 2, 2);
+      
+      leftAnalyser.fftSize = 2048;
+      rightAnalyser.fftSize = 2048;
+      
+      navigator.mediaDevices.getUserMedia({ audio: { channelCount: 2, autoGainControl: false, echoCancellation: false, noiseSuppression: false } })
+      .then(stream => {
+        const source = audioContext.createMediaStreamSource(stream);
+        source.connect(splitter);
+        splitter.connect(leftAnalyser, 0);
+        splitter.connect(rightAnalyser, 1);
+        splitter.connect(scriptNode, 0, 0);
+        splitter.connect(scriptNode, 1, 1);
+        scriptNode.connect(audioContext.destination);
+        
+        setupHighPrecisionProcessing();
+        detectSound();
+        startGraphUpdate();
+        startSummaryUpdate();
+      })
+      .catch(err => { 
+        alert('오디오 장치에 접근할 수 없습니다. HTTPS 환경이나 Localhost 환경에서 실행 중인지 확인하세요.'); 
+        isAudioInitialized = false;
+      });
+    }
+
+    function setupHighPrecisionProcessing() {
+      scriptNode.onaudioprocess = (audioEvent) => {
+        const leftChannel = audioEvent.inputBuffer.getChannelData(0);
+        const rightChannel = audioEvent.inputBuffer.getChannelData(1);
+        const sampleRate = audioContext.sampleRate;
+        const baseTime = audioContext.currentTime * 1000;
+
+        let localLeftMax = -Infinity;
+        let localRightMax = -Infinity;
+
+        for (let i = 0; i < leftChannel.length; i++) {
+          const lVal = Math.abs(leftChannel[i]);
+          const rVal = Math.abs(rightChannel[i]);
+          const lDb = 20 * Math.log10(Math.max(lVal, 1e-7));
+          const rDb = 20 * Math.log10(Math.max(rVal, 1e-7));
+          
+          if (lDb > localLeftMax) localLeftMax = lDb;
+          if (rDb > localRightMax) localRightMax = rDb;
+
+          const preciseTime = baseTime + (i / sampleRate) * 1000;
+          processHeartRate(lDb, preciseTime, leftHR);
+          processHeartRate(rDb, preciseTime, rightHR);
+        }
+        dbBufferLeft.push(localLeftMax);
+        dbBufferRight.push(localRightMax);
+      };
+    }
+
+    function calculateHeight(dB) {
+      if (dB === -Infinity) return 0;
+      const normalized = Math.min(Math.max((dB - minDb) / (maxDb - minDb), 0), 1);
+      return normalized * 200;
+    }
+
+    function drawGraph() {
+      graphCtx.clearRect(0, 0, graphCanvas.width, graphCanvas.height);
+      graphCtx.fillStyle = '#000000';
+      graphCtx.fillRect(0, 0, graphCanvas.width, graphCanvas.height);
+
+      for (let i = 0; i < numBars; i++) {
+        const data = graphData[i];
+        const x = i * graphBarWidth;
+        if (data.isPeak) {
+          graphCtx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+          graphCtx.fillRect(x, 0, graphBarWidth, graphCanvas.height);
+        }
+        const leftHeight = calculateHeight(data.leftDb);
+        const rightHeight = calculateHeight(data.rightDb);
+        const overlapHeight = Math.min(leftHeight, rightHeight);
+        const isCurrent = i === (graphIndex - 1 + numBars) % numBars;
+
+        if (overlapHeight > 0) {
+          graphCtx.fillStyle = isCurrent ? '#ffff00' : overlapColor;
+          graphCtx.fillRect(x, graphCanvas.height - overlapHeight, graphBarWidth, overlapHeight);
+        }
+        if (leftHeight > overlapHeight) {
+          graphCtx.fillStyle = isCurrent ? '#ffff00' : leftColor;
+          graphCtx.fillRect(x, graphCanvas.height - leftHeight, graphBarWidth, leftHeight - overlapHeight);
+        }
+        if (rightHeight > overlapHeight) {
+          graphCtx.fillStyle = isCurrent ? '#ffff00' : rightColor;
+          graphCtx.fillRect(x, graphCanvas.height - rightHeight, graphBarWidth, rightHeight - overlapHeight);
+        }
+      }
+    }
+
+    function startGraphUpdate() {
+      setInterval(() => {
+        if (dbBufferLeft.length > 0 && dbBufferRight.length > 0) {
+          const maxLeftDb = Math.max(...dbBufferLeft);
+          const maxRightDb = Math.max(...dbBufferRight);
+          const peakOccurred = leftHR.pendingPeak || rightHR.pendingPeak;
+          graphData[graphIndex] = { leftDb: maxLeftDb, rightDb: maxRightDb, isPeak: peakOccurred };
+          leftHR.pendingPeak = false;
+          rightHR.pendingPeak = false;
+          graphIndex = (graphIndex + 1) % numBars;
+          valDbL.textContent = maxLeftDb.toFixed(2);
+          valDbR.textContent = maxRightDb.toFixed(2);
+          drawGraph();
+          dbBufferLeft = []; dbBufferRight = [];
+        }
+      }, 100);
+    }
+
+    function drawSummaryGraph() {
+      summaryCtx.clearRect(0, 0, summaryCanvas.width, summaryCanvas.height);
+      summaryCtx.fillStyle = '#000000';
+      summaryCtx.fillRect(0, 0, summaryCanvas.width, summaryCanvas.height);
+      for (let i = 0; i < maxSummaryBars; i++) {
+        const maxDbVal = summaryMaxValues[i];
+        const height = calculateHeight(maxDbVal);
+        const x = i * summaryBarWidth;
+        if (maxDbVal !== -Infinity) {
+          summaryCtx.fillStyle = i === (summaryIndex - 1 + maxSummaryBars) % maxSummaryBars ? '#ffff00' : '#ff0000';
+          summaryCtx.fillRect(x, summaryCanvas.height - height, summaryBarWidth, height);
+        }
+      }
+    }
+
+    function startSummaryUpdate() {
+      setInterval(() => {
+        summaryMaxValues[summaryIndex] = currentIntervalMax;
+        summaryIndex = (summaryIndex + 1) % maxSummaryBars;
+        currentIntervalMax = -Infinity;
+        drawSummaryGraph();
+      }, summaryInterval);
+    }
+
+    function processHeartRate(currentDb, now, state) {
+      state.dbHistory2s.push({ db: currentDb, time: now });
+      state.dbHistory01s.push({ db: currentDb, time: now });
+      while (state.dbHistory2s.length > 0 && now - state.dbHistory2s[0].time > 2000) state.dbHistory2s.shift();
+      while (state.dbHistory01s.length > 0 && now - state.dbHistory01s[0].time > 100) state.dbHistory01s.shift();
+      if (state.dbHistory2s.length < 20 || state.dbHistory01s.length < 2) return;
+      const allDbs2s = state.dbHistory2s.map(h => h.db);
+      const dynamicRange = Math.abs(Math.max(...allDbs2s) - Math.min(...allDbs2s));
+      if (!state.isTracking && (currentDb - state.dbHistory01s[0].db) >= dynamicRange * 0.3 && currentDb > -90) {
+        state.isTracking = true; state.tempMaxDb = currentDb; state.tempMaxTime = now;
+      }
+      if (state.isTracking) {
+        if (currentDb >= state.tempMaxDb) { state.tempMaxDb = currentDb; state.tempMaxTime = now; }
+        if ((Math.max(...state.dbHistory01s.map(h => h.db)) - currentDb) >= dynamicRange * 0.2) {
+          if (state.peakHistory.length === 0 || (state.tempMaxTime - state.peakHistory[state.peakHistory.length - 1] > 400)) {
+            state.peakHistory.push(state.tempMaxTime);
+            state.pendingPeak = true; 
+            if (state.peakHistory.length > 2) state.peakHistory.shift();
+            if (state.peakHistory.length === 2) {
+              const bpm = 60000 / (state.peakHistory[1] - state.peakHistory[0]);
+              document.getElementById(state.displayId).textContent = bpm.toFixed(1);
+            }
+          }
+          state.isTracking = false; state.tempMaxDb = -Infinity;
+        }
+      }
+    }
+
+    function detectSound() {
+      const leftDataArray = new Float32Array(leftAnalyser.frequencyBinCount);
+      const rightDataArray = new Float32Array(rightAnalyser.frequencyBinCount);
+      const analyze = () => {
+        leftAnalyser.getFloatFrequencyData(leftDataArray);
+        rightAnalyser.getFloatFrequencyData(rightDataArray);
+        let leftMaxDb = -Infinity, rightMaxDb = -Infinity;
+        for (let i = 0; i < leftAnalyser.frequencyBinCount; i++) {
+          if (leftDataArray[i] > leftMaxDb) leftMaxDb = leftDataArray[i];
+          if (rightDataArray[i] > rightMaxDb) rightMaxDb = rightDataArray[i];
+        }
+        const now = performance.now();
+        const maxDb = Math.max(leftMaxDb, rightMaxDb);
+        document.getElementById('realTimeDb').textContent = maxDb.toFixed(2);
+        tracker.addValue(maxDb);
+        if (isRecording && maxDb > currentIntervalMax) currentIntervalMax = maxDb;
+        const gMin = tracker.getGlobalMin(), gMax = tracker.getGlobalMax(), gMax5 = tracker.getGlobalMax5Min();
+        document.getElementById('minDbDisplay').textContent = gMin.value !== Infinity ? gMin.value.toFixed(2) : '초기화 중...';
+        document.getElementById('maxDbDisplay').textContent = gMax.value !== -Infinity ? gMax.value.toFixed(2) : '초기화 중...';
+        document.getElementById('maxDb5MinDisplay').textContent = gMax5.value !== -Infinity ? gMax5.value.toFixed(2) : '초기화 중...';
+        updateThresholdDisplay();
+        document.getElementById('elapsedTimeDisplay').textContent = `${Math.floor((now - gMax.time) / 1000)}초`;
+        document.getElementById('elapsedTime5MinDisplay').textContent = `${Math.floor((now - gMax5.time) / 1000)}초`;
+        if (maxDb > (gMin.value + threshold) && isRecording) {
+          const perfNow = performance.now();
+          if (!activeEvents.length || perfNow - activeEvents[activeEvents.length - 1].startTime > 500) {
+            activeEvents.push({ startTime: perfNow, buffer: [maxDb], row: addTimeRow() });
+          }
+        }
+        for (let i = activeEvents.length - 1; i >= 0; i--) {
+          const event = activeEvents[i];
+          const perfNow = performance.now();
+          if (perfNow - event.startTime < 500) event.buffer.push(maxDb);
+          else { event.row.cells[3].textContent = Math.max(...event.buffer).toFixed(2); activeEvents.splice(i, 1); }
+        }
+        requestAnimationFrame(analyze);
+      };
+      requestAnimationFrame(analyze);
+    }
+
+    function addTimeRow() {
+      const now = new Date();
+      const timeString = formatDateTime(now);
+      const newRow = document.createElement('tr');
+      rowCount++;
+      newRow.innerHTML = `<td>${rowCount}</td><td>${timeString}</td><td>${calculateTimeDifference(timeString, document.getElementById('timeInput').value)}</td><td>...</td><td><input type="text" placeholder="메모 입력"></td>`;
+      document.querySelector('#timeTable tbody').prepend(newRow);
+      return newRow;
+    }
+
+    function toggleRecording() {
+      if (!isAudioInitialized) {
+        initAudio();
+        isAudioInitialized = true;
+      }
+      if (audioContext && audioContext.state === 'suspended') audioContext.resume();
+      isRecording = !isRecording;
+      const btn = document.getElementById('toggleRecordButton');
+      btn.textContent = isRecording ? '기록 중지' : '기록 시작';
+      btn.style.backgroundColor = isRecording ? '#006400' : '#8B4513';
+    }
+
+    function openPopup() { document.getElementById('popup').style.display = 'block'; }
+    function closePopup() { document.getElementById('popup').style.display = 'none'; }
+    function applyTime() { closePopup(); }
+
+    function exportToHTML() {
+      const htmlContent = `<html><head><meta charset="UTF-8"></head><body>${document.querySelector('table').outerHTML}</body></html>`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([htmlContent], { type: 'text/html' }));
+      a.download = '기록.html';
+      a.click();
+    }
+
+    function updateCurrentTime() {
+      const now = new Date();
+      const timeString = formatDateTime(now);
+      document.getElementById('currentTimeHeader').textContent = timeString;
+      const userInputTime = document.getElementById('timeInput').value;
+      if (userInputTime) {
+        const diff = calculateTimeDifference(timeString, userInputTime);
+        document.querySelector('#timeTable th:nth-child(3)').textContent = diff;
+        document.getElementById('timeDifferenceDisplay').textContent = diff;
+      }
+    }
+
+    function setThreshold() {
+      const val = parseFloat(document.getElementById('thresholdInput').value);
+      if (!isNaN(val)) { threshold = val; document.getElementById('thresholdValueDisplay').textContent = threshold; updateThresholdDisplay(); }
+    }
+
+    window.onload = function() {
+      const nowStr = formatDateTime(new Date());
+      document.getElementById('timeInput').value = nowStr;
+      document.getElementById('timeDisplay').textContent = nowStr;
+    };
+    window.addEventListener('blur', () => document.body.style.backgroundColor = '#298A08');
+    window.addEventListener('focus', () => document.body.style.backgroundColor = 'black');
+    setInterval(updateCurrentTime, 50);
+  </script>
+</body>
+</html>
